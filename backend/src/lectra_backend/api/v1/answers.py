@@ -1,8 +1,12 @@
 """FastAPI endpoints for grounded RAG answer generation."""
 
-from typing import Any
+import asyncio
+import json
+import threading
+from typing import Any, AsyncGenerator
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from lectra_backend.dependencies import get_generation_service
 from lectra_backend.rate_limit import enforce_query_rate_limit
 from lectra_core.generation.exceptions import (
@@ -99,3 +103,137 @@ def generate_answer(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An unexpected error occurred during answer generation.",
         ) from exc
+
+
+def _format_sse_event(event_name: str, payload: dict[str, Any]) -> str:
+    """Format a single Server-Sent Event frame."""
+    return f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
+
+
+def _map_stream_error(exc: Exception) -> tuple[str, str]:
+    """Map domain exceptions to structured SSE error codes and safe user-facing messages."""
+    if isinstance(exc, ValueError):
+        return "invalid_request", str(exc)
+    if isinstance(exc, ContextBudgetExceededError):
+        return (
+            "context_budget_exceeded",
+            "The question or prompt is too large to fit within the model context budget.",
+        )
+    if isinstance(exc, GroqAuthError):
+        return (
+            "llm_auth_error",
+            "LLM service currently unavailable. Please verify provider credentials.",
+        )
+    if isinstance(exc, GroqRateLimitError):
+        return (
+            "rate_limit_exceeded",
+            "LLM provider rate limit exceeded. Please retry in a few moments.",
+        )
+    if isinstance(exc, GroqTimeoutError):
+        return (
+            "llm_timeout",
+            "LLM provider timed out while generating the answer.",
+        )
+    if isinstance(exc, GroqModelUnavailableError):
+        return (
+            "model_unavailable",
+            "The configured LLM model is currently unavailable on the provider.",
+        )
+    if isinstance(exc, GroqClientError):
+        return (
+            "llm_client_error",
+            "An error occurred communicating with the LLM provider.",
+        )
+    if isinstance(exc, GenerationError):
+        return (
+            "generation_error",
+            "Failed to generate grounded answer from retrieved context.",
+        )
+    return "internal_error", "An unexpected error occurred during answer generation."
+
+
+@router.post(
+    "/stream",
+    status_code=status.HTTP_200_OK,
+    summary="Stream grounded revision answer token-by-token via Server-Sent Events",
+)
+async def stream_answer(
+    request: GenerationRequest,
+    fastapi_request: Request,
+    service: Any = Depends(get_generation_service),
+    _: None = Depends(enforce_query_rate_limit),
+) -> StreamingResponse:
+    """Stream incremental answer tokens and final verified citations as SSE events."""
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
+    cancel_event = threading.Event()
+
+    def _run_stream_worker() -> None:
+        stream_iter = None
+        try:
+            stream_iter = service.stream_answer(request)
+            for item in stream_iter:
+                if cancel_event.is_set():
+                    break
+                event_name = str(item.get("event", "token"))
+                payload = item.get("data", {})
+                loop.call_soon_threadsafe(queue.put_nowait, (event_name, payload))
+        except Exception as exc:
+            if not cancel_event.is_set():
+                code, detail = _map_stream_error(exc)
+                logger.error(
+                    "Streaming answer generation error",
+                    extra={"code": code, "error": str(exc)},
+                )
+                loop.call_soon_threadsafe(
+                    queue.put_nowait,
+                    ("error", {"code": code, "detail": detail}),
+                )
+        finally:
+            if stream_iter is not None and hasattr(stream_iter, "close"):
+                try:
+                    stream_iter.close()
+                except Exception:
+                    pass
+            loop.call_soon_threadsafe(queue.put_nowait, None)
+
+    worker_thread = threading.Thread(
+        target=_run_stream_worker,
+        name="lectra-sse-stream",
+        daemon=True,
+    )
+    worker_thread.start()
+
+    async def event_generator() -> AsyncGenerator[str, None]:
+        try:
+            while True:
+                if await fastapi_request.is_disconnected():
+                    logger.info("Client disconnected during answer stream; cancelling generator")
+                    cancel_event.set()
+                    break
+
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    continue
+
+                if item is None:
+                    break
+
+                event_name, payload = item
+                yield _format_sse_event(event_name, payload)
+        except asyncio.CancelledError:
+            cancel_event.set()
+            raise
+        finally:
+            cancel_event.set()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

@@ -59,7 +59,7 @@ export function PlaylistSubmitForm({ onSubmit, isSubmitting }: PlaylistSubmitFor
         <button
           type="button"
           onClick={handleFillTestPlaylist}
-          className="text-xs inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#181818] hover:bg-[#202020] text-[#929292] hover:text-[#F5F5F5] border border-[#292929] transition-colors shrink-0"
+          className="text-xs inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#181818] hover:bg-[#202020] text-[#929292] hover:text-[#F5F5F5] border border-[#292929] transition-colors shrink-0 self-start md:self-auto"
         >
           <PlayIcon className="w-3 h-3 text-[#929292]" />
           <span>Fill Test Playlist (5 Videos)</span>

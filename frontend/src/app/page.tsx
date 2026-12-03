@@ -73,7 +73,7 @@ export default function Home() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0A0A0A] text-[#F5F5F5] flex flex-col font-sans selection:bg-[#4a4a4a] selection:text-white w-full max-w-full overflow-x-hidden">
+    <div className="min-h-dvh lg:h-dvh lg:overflow-hidden bg-[#0A0A0A] text-[#F5F5F5] flex flex-col font-sans selection:bg-[#4a4a4a] selection:text-white w-full max-w-full overflow-x-hidden">
       {/* User Header without Ingestion Tabs or Admin Links */}
       <Header
         health={health}
@@ -84,7 +84,7 @@ export default function Home() {
       />
 
       {/* Main Revision Chat Interface */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-3.5 sm:py-5 min-w-0 overflow-x-hidden">
+      <main className="flex-1 min-h-0 flex flex-col max-w-7xl w-full mx-auto px-2.5 sm:px-6 lg:px-8 py-2.5 sm:py-4 lg:py-3 min-w-0 overflow-x-hidden">
         <ChatInterface
           playlists={playlists}
           defaultPlaylistId={selectedPlaylistId}
@@ -93,7 +93,7 @@ export default function Home() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-[#292929] bg-[#0A0A0A] py-3 text-center text-xs text-[#626262] font-mono">
+      <footer className="border-t border-[#292929] bg-[#0A0A0A] px-3 sm:px-6 py-2.5 text-center text-[11px] sm:text-xs text-[#626262] font-mono leading-relaxed shrink-0">
         Lectra — YouTube Revision RAG Engine • EmbeddingGemma 2 (768d) • Qdrant Cloud • Groq GPT-OSS-120B
       </footer>
     </div>

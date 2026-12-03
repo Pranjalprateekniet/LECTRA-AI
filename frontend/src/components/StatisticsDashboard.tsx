@@ -20,7 +20,7 @@ interface StatisticsDashboardProps {
 export function StatisticsDashboard({ status, loading }: StatisticsDashboardProps) {
   if (loading && !status) {
     return (
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 animate-pulse min-w-0">
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-2.5 animate-pulse min-w-0">
         {[...Array(7)].map((_, i) => (
           <div key={i} className="bg-[#111111] border border-[#292929] rounded-lg p-3 h-20 min-w-0" />
         ))}
@@ -76,7 +76,7 @@ export function StatisticsDashboard({ status, loading }: StatisticsDashboardProp
   ];
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5 min-w-0">
+    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-2.5 min-w-0">
       {cards.map((card, idx) => {
         const Icon = card.icon;
         return (

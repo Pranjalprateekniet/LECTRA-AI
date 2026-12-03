@@ -72,10 +72,10 @@ export function ChatMessageBubble({
 
   if (isUser) {
     return (
-      <div className="flex justify-end gap-2 max-w-[85%] sm:max-w-[78%] ml-auto min-w-0 select-text">
+      <div className="flex justify-end gap-2 max-w-[90%] sm:max-w-[80%] ml-auto min-w-0 select-text">
         <div className="flex flex-col items-end min-w-0 select-text">
-          <div className="bg-[#202020] text-[#F5F5F5] border border-[#292929] rounded-lg px-3 py-2 text-xs sm:text-sm leading-relaxed min-w-0 break-words [overflow-wrap:anywhere] select-text cursor-text selection:bg-[#4a4a4a] selection:text-white">
-            <p className="whitespace-pre-wrap select-text cursor-text">{message.content}</p>
+          <div className="bg-[#202020] text-[#F5F5F5] border border-[#292929] rounded-lg px-3 py-2 text-xs sm:text-sm leading-relaxed min-w-0 max-w-full break-words [overflow-wrap:anywhere] select-text cursor-text selection:bg-[#4a4a4a] selection:text-white">
+            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] select-text cursor-text">{message.content}</p>
           </div>
           <span className="text-[10px] text-[#626262] font-mono mt-0.5 px-0.5 select-none">
             {new Date(message.timestamp).toLocaleTimeString([], {
@@ -93,12 +93,20 @@ export function ChatMessageBubble({
   }
 
   // Assistant Message
+  const isStreaming = Boolean(message.isStreaming);
   const status = message.status || "answered";
   const citations = message.citations || [];
   const hasCitations = citations.length > 0;
 
   // Status Badge Config
   const getStatusBadge = () => {
+    if (isStreaming) {
+      return {
+        icon: ClockIcon,
+        dotColor: "bg-emerald-400 animate-pulse",
+        label: "Generating...",
+      };
+    }
     switch (status) {
       case "answered":
         return {
@@ -124,7 +132,7 @@ export function ChatMessageBubble({
   const badge = getStatusBadge();
 
   return (
-    <div className="flex gap-2.5 max-w-[96%] sm:max-w-[92%] mr-auto min-w-0 w-full select-text">
+    <div className="flex gap-2 sm:gap-2.5 max-w-full sm:max-w-[94%] mr-auto min-w-0 w-full select-text">
       <div className="w-6 h-6 rounded-md bg-[#181818] border border-[#292929] flex items-center justify-center shrink-0 text-[#929292] mt-0.5 select-none">
         <BotIcon className="w-3.5 h-3.5" />
       </div>
@@ -149,21 +157,27 @@ export function ChatMessageBubble({
 
           {/* Answer Text Content with Clickable Citation Pills */}
           <div className="text-xs sm:text-sm text-[#F5F5F5] leading-relaxed space-y-2 min-w-0 break-words [overflow-wrap:anywhere] select-text cursor-text selection:bg-[#4a4a4a] selection:text-white">
-            {message.content.split("\n\n").map((para, idx) => (
-              <p key={idx} className="whitespace-pre-wrap select-text cursor-text">
-                {renderFormattedParagraph(
-                  para,
-                  citations,
-                  selectedCitation,
-                  message.id,
-                  onSelectCitation
-                )}
+            {message.content ? (
+              message.content.split("\n\n").map((para, idx) => (
+                <p key={idx} className="whitespace-pre-wrap select-text cursor-text">
+                  {renderFormattedParagraph(
+                    para,
+                    citations,
+                    selectedCitation,
+                    message.id,
+                    onSelectCitation
+                  )}
+                </p>
+              ))
+            ) : isStreaming ? (
+              <p className="text-xs text-[#929292] font-mono">
+                Retrieving lecture context...
               </p>
-            ))}
+            ) : null}
           </div>
 
           {/* Partially Answered Notice */}
-          {status === "partially_answered" && (
+          {!isStreaming && status === "partially_answered" && (
             <div className="p-2 rounded-md bg-[#111111] border border-[#292929] text-[11px] text-[#929292] space-y-0.5 min-w-0 select-text">
               <div className="font-medium text-[#F5F5F5] flex items-center gap-1.5 select-none">
                 <AlertCircleIcon className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -176,7 +190,7 @@ export function ChatMessageBubble({
           )}
 
           {/* Insufficient Context Notice */}
-          {status === "insufficient_context" && (
+          {!isStreaming && status === "insufficient_context" && (
             <div className="p-2 rounded-md bg-[#111111] border border-[#292929] text-[11px] text-[#929292] space-y-0.5 min-w-0 select-text">
               <div className="font-medium text-[#F5F5F5] flex items-center gap-1.5 select-none">
                 <ClockIcon className="w-3.5 h-3.5 text-[#626262] shrink-0" />

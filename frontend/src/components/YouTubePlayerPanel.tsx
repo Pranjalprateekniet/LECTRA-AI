@@ -30,7 +30,7 @@ export function YouTubePlayerPanel({ selectedCitation }: YouTubePlayerPanelProps
 
   if (!selectedCitation) {
     return (
-      <div className="h-full flex flex-col items-center justify-center p-6 text-center bg-[#111111] rounded-lg border border-dashed border-[#292929] min-w-0">
+      <div className="min-h-[220px] lg:h-full flex flex-col items-center justify-center p-5 sm:p-6 text-center bg-[#111111] rounded-lg border border-dashed border-[#292929] min-w-0">
         <div className="w-10 h-10 rounded-md bg-[#181818] border border-[#292929] flex items-center justify-center text-[#929292] mb-3">
           <VideoIcon className="w-5 h-5" />
         </div>
@@ -38,11 +38,11 @@ export function YouTubePlayerPanel({ selectedCitation }: YouTubePlayerPanelProps
           Lecture Video Player
         </h3>
         <p className="text-xs text-[#929292] max-w-xs mt-1 leading-relaxed">
-          Ask a revision question on the left. Click any cited source or timestamp
+          Ask a revision question in the chat. Click any cited source or timestamp
           to jump this player to the exact video timestamp.
         </p>
         <div className="mt-3 flex items-center gap-1.5 text-[11px] font-mono text-[#626262] bg-[#181818] px-2.5 py-1 rounded-md border border-[#292929]">
-          <PlayIcon className="w-3 h-3 text-[#929292]" />
+          <PlayIcon className="w-3 h-3 text-[#929292] shrink-0" />
           <span>Interactive timestamp navigation</span>
         </div>
       </div>
@@ -128,7 +128,7 @@ export function YouTubePlayerPanel({ selectedCitation }: YouTubePlayerPanelProps
       </div>
 
       {/* Transcript Excerpt Card */}
-      <div className="flex-1 bg-[#181818] border border-[#292929] rounded-lg p-3 overflow-y-auto space-y-2 text-xs min-w-0">
+      <div className="max-h-[220px] lg:max-h-none lg:flex-1 bg-[#181818] border border-[#292929] rounded-lg p-3 overflow-y-auto space-y-2 text-xs min-w-0">
         <div className="flex items-center justify-between text-[10px] font-mono text-[#626262] border-b border-[#292929] pb-1.5 min-w-0 flex-wrap gap-1">
           <span className="font-medium text-[#929292]">Verified Transcript Excerpt</span>
           <span className="truncate">ID: {selectedCitation.youtube_id}</span>

@@ -128,7 +128,7 @@ export function VideoProcessingTable({
           </div>
 
           {/* Status Filter Buttons */}
-          <div className="flex items-center gap-0.5 bg-[#181818] p-0.5 rounded-md border border-[#292929] text-xs shrink-0">
+          <div className="flex items-center gap-0.5 bg-[#181818] p-0.5 rounded-md border border-[#292929] text-xs shrink-0 overflow-x-auto max-w-full">
             {["ALL", "INDEXED", "PROCESSING", "FAILED"].map((cat) => (
               <button
                 key={cat}
@@ -223,7 +223,7 @@ export function VideoProcessingTable({
                   </div>
 
                   {/* Center: 6-Stage Pipeline Indicators */}
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 lg:w-7/12 min-w-0">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-1.5 lg:w-7/12 min-w-0">
                     {/* Stage 1: Discovery */}
                     <div className="bg-[#181818] border border-[#292929] rounded-md p-1.5 text-center min-w-0">
                       <div className="text-[9px] uppercase font-medium text-[#626262] truncate">
@@ -436,7 +436,7 @@ export function VideoProcessingTable({
                           );
                         })
                       ) : (
-                        <div className="col-span-4 text-[#626262] italic text-xs">
+                        <div className="col-span-full text-[#626262] italic text-xs">
                           No intermediate stage checkpoint records recorded for this video.
                         </div>
                       )}

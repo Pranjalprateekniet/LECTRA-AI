@@ -55,8 +55,8 @@ export function SourceCard({
       }`}
     >
       {/* Header bar */}
-      <div className="p-2 sm:p-2.5 flex items-center justify-between gap-2 select-none min-w-0">
-        <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+      <div className="p-2 sm:p-2.5 flex items-center justify-between gap-1.5 sm:gap-2 select-none min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
           {/* Source ID Pill (e.g. S1, S2) */}
           <span
             className={`px-1.5 py-0.5 rounded font-mono font-medium text-[10px] shrink-0 transition-colors ${

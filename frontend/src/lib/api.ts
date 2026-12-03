@@ -11,8 +11,11 @@ import {
   PlaylistStatusResponse,
   PlaylistSubmitResponse,
   RetryResponse,
+  StreamErrorPayload,
+  StreamTokenPayload,
   VideoResponse,
 } from "@/types/api";
+import { createSseParser } from "./sse";
 
 const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 const BASE_URL =
@@ -152,5 +155,102 @@ export const api = {
       body: JSON.stringify(request),
     });
     return handleResponse<AnswerResponse>(res);
+  },
+
+  /** Stream grounded RAG answer token-by-token via Server-Sent Events */
+  async streamAnswer(
+    request: GenerationRequest,
+    callbacks: {
+      onToken: (delta: string) => void;
+      onComplete: (data: AnswerResponse) => void;
+      onError?: (err: StreamErrorPayload) => void;
+    },
+    signal?: AbortSignal
+  ): Promise<void> {
+    const res = await fetch(`${BASE_URL}/api/v1/answers/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify(request),
+      signal,
+    });
+
+    if (!res.ok) {
+      let errorDetail = `Request failed with status ${res.status}`;
+      let jsonDetails: unknown = null;
+      try {
+        jsonDetails = await res.json();
+        if (typeof jsonDetails === "object" && jsonDetails !== null && "detail" in jsonDetails) {
+          errorDetail = String((jsonDetails as { detail: unknown }).detail);
+        }
+      } catch {
+        // not JSON
+      }
+      throw new ApiError(errorDetail, res.status, jsonDetails);
+    }
+
+    if (!res.body) {
+      throw new Error("Streaming response body is unavailable in this browser.");
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    const parser = createSseParser();
+    let completed = false;
+
+    const handleParsedEvent = (ev: { event: string; data: string }) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+
+      if (ev.event === "token") {
+        const payload = parsed as StreamTokenPayload;
+        if (typeof payload.delta === "string" && payload.delta.length > 0) {
+          callbacks.onToken(payload.delta);
+        }
+      } else if (ev.event === "complete") {
+        completed = true;
+        callbacks.onComplete(parsed as AnswerResponse);
+      } else if (ev.event === "error") {
+        const errPayload = parsed as StreamErrorPayload;
+        const detail = errPayload?.detail || "An error occurred during answer streaming.";
+        callbacks.onError?.({ code: errPayload?.code, detail });
+        throw new Error(detail);
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          const remaining = decoder.decode();
+          if (remaining) {
+            for (const ev of parser.feed(remaining)) {
+              handleParsedEvent(ev);
+            }
+          }
+          for (const ev of parser.flush()) {
+            handleParsedEvent(ev);
+          }
+          break;
+        }
+
+        const chunkText = decoder.decode(value, { stream: true });
+        for (const ev of parser.feed(chunkText)) {
+          handleParsedEvent(ev);
+        }
+      }
+
+      if (!completed) {
+        throw new Error("Connection closed before answer generation completed.");
+      }
+    } finally {
+      reader.releaseLock();
+    }
   },
 };

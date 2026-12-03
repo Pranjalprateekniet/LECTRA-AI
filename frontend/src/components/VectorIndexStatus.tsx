@@ -18,7 +18,7 @@ export function VectorIndexStatus({ status, health, loading }: VectorIndexStatus
 
   return (
     <div className="bg-[#111111] border border-[#292929] rounded-xl overflow-hidden shadow-xs min-w-0">
-      <div className="p-3 sm:p-3.5 border-b border-[#292929] flex items-center justify-between gap-2 min-w-0">
+      <div className="p-3 sm:p-3.5 border-b border-[#292929] flex flex-wrap items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           <DatabaseIcon className="w-3.5 h-3.5 text-[#929292] shrink-0" />
           <h3 className="font-medium text-xs sm:text-sm text-[#F5F5F5] truncate">
@@ -47,7 +47,7 @@ export function VectorIndexStatus({ status, health, loading }: VectorIndexStatus
         </div>
       </div>
 
-      <div className="p-3.5 sm:p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs min-w-0">
+      <div className="p-3.5 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs min-w-0">
         {/* Item 1: Collection */}
         <div className="bg-[#181818] border border-[#292929] rounded-lg p-2.5 space-y-1 min-w-0">
           <span className="text-[10px] uppercase font-mono text-[#626262] tracking-wider block">

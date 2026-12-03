@@ -83,7 +83,13 @@ export function saveChatHistory(messages: ChatMessage[]): void {
       window.localStorage.removeItem(CHAT_STORAGE_KEY);
       return;
     }
-    window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages));
+    const sanitized = messages.map((msg) => {
+      if (!msg.isStreaming) return msg;
+      const copy = { ...msg };
+      delete copy.isStreaming;
+      return copy;
+    });
+    window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(sanitized));
   } catch (err) {
     console.error("Failed to save chat history to localStorage:", err);
   }

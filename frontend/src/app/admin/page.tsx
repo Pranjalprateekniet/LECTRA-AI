@@ -254,7 +254,7 @@ export default function AdminPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0A0A0A] text-[#F5F5F5] flex flex-col font-sans selection:bg-[#4a4a4a] selection:text-white w-full max-w-full overflow-x-hidden">
+    <div className="min-h-dvh bg-[#0A0A0A] text-[#F5F5F5] flex flex-col font-sans selection:bg-[#4a4a4a] selection:text-white w-full max-w-full overflow-x-hidden">
       {/* Admin Header */}
       <Header
         health={health}
@@ -269,7 +269,7 @@ export default function AdminPage() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-3.5 sm:py-5 min-w-0 overflow-x-hidden space-y-6">
         {/* Section 1: Playlist Management */}
         <section aria-labelledby="section-playlist-management" className="space-y-3 min-w-0">
-          <div className="flex items-center justify-between border-b border-[#292929] pb-2 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#292929] pb-2 min-w-0">
             <h2
               id="section-playlist-management"
               className="text-xs uppercase font-mono font-semibold tracking-wider text-[#929292]"
@@ -327,7 +327,7 @@ export default function AdminPage() {
         {/* Section 2: Ingestion Dashboard */}
         {selectedPlaylistId && (
           <section aria-labelledby="section-ingestion-dashboard" className="space-y-3 min-w-0">
-            <div className="flex items-center justify-between border-b border-[#292929] pb-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#292929] pb-2 min-w-0">
               <h2
                 id="section-ingestion-dashboard"
                 className="text-xs uppercase font-mono font-semibold tracking-wider text-[#929292]"
@@ -361,7 +361,7 @@ export default function AdminPage() {
                 )}
               </div>
 
-              <div className="flex items-center gap-3 text-[11px] font-mono text-[#626262]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[#626262]">
                 <span>Discovered: {status?.discovered_count ?? 0}</span>
                 <span>•</span>
                 <span>Ready: {status?.transcripts_ready_count ?? 0}</span>
@@ -378,7 +378,7 @@ export default function AdminPage() {
         {/* Section 3: Video Processing Statistics */}
         {selectedPlaylistId && (
           <section aria-labelledby="section-video-stats" className="space-y-3 min-w-0">
-            <div className="flex items-center justify-between border-b border-[#292929] pb-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#292929] pb-2 min-w-0">
               <h2
                 id="section-video-stats"
                 className="text-xs uppercase font-mono font-semibold tracking-wider text-[#929292]"
@@ -406,7 +406,7 @@ export default function AdminPage() {
         {/* Section 4: Ingestion Logs */}
         {selectedPlaylistId && (
           <section aria-labelledby="section-ingestion-logs" className="space-y-3 min-w-0">
-            <div className="flex items-center justify-between border-b border-[#292929] pb-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#292929] pb-2 min-w-0">
               <h2
                 id="section-ingestion-logs"
                 className="text-xs uppercase font-mono font-semibold tracking-wider text-[#929292]"
@@ -425,7 +425,7 @@ export default function AdminPage() {
         {/* Section 5: Vector Index Status */}
         {selectedPlaylistId && (
           <section aria-labelledby="section-vector-index" className="space-y-3 min-w-0">
-            <div className="flex items-center justify-between border-b border-[#292929] pb-2 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#292929] pb-2 min-w-0">
               <h2
                 id="section-vector-index"
                 className="text-xs uppercase font-mono font-semibold tracking-wider text-[#929292]"
@@ -447,7 +447,7 @@ export default function AdminPage() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-[#292929] bg-[#0A0A0A] py-3 text-center text-xs text-[#626262] font-mono">
+      <footer className="border-t border-[#292929] bg-[#0A0A0A] px-3 sm:px-6 py-3 text-center text-[11px] sm:text-xs text-[#626262] font-mono leading-relaxed">
         Lectra Admin — Ingestion & Vector Index Management Interface • Unauthenticated Route (Development Mode)
       </footer>
     </div>

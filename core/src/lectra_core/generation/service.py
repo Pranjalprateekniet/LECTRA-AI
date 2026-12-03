@@ -2,15 +2,21 @@
 
 import json
 import re
-from typing import Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from lectra_core.config import Settings, get_settings
 from lectra_core.generation.context_builder import ContextBuilder
 from lectra_core.generation.exceptions import GenerationError
 from lectra_core.generation.groq_client import GroqClient
-from lectra_core.generation.prompts import SYSTEM_PROMPT_V1, USER_PROMPT_TEMPLATE
+from lectra_core.generation.prompts import (
+    SYSTEM_PROMPT_STREAM_V1,
+    SYSTEM_PROMPT_V1,
+    USER_PROMPT_STREAM_TEMPLATE,
+    USER_PROMPT_TEMPLATE,
+)
 from lectra_core.generation.schemas import (
     AnswerResponse,
+    AnswerStatus,
     CitationItem,
     GenerationRequest,
     LLMRawAnswer,
@@ -195,6 +201,112 @@ class GenerationService:
             answer=raw_answer.answer,
             citations=validated_citations,
         )
+
+    @staticmethod
+    def _infer_stream_status(
+        answer_text: str,
+        citations: List[CitationItem],
+    ) -> AnswerStatus:
+        """Infer grounded AnswerStatus from streamed answer text and validated citations."""
+        if not citations:
+            return "insufficient_context"
+
+        lowered = answer_text.lower()
+        partial_markers = (
+            "does not cover",
+            "do not cover",
+            "not covered in",
+            "not mentioned in",
+            "not discussed in",
+            "missing from the lecture",
+            "absent from the lecture",
+        )
+        if any(marker in lowered for marker in partial_markers):
+            return "partially_answered"
+        return "answered"
+
+    def stream_answer(self, request: GenerationRequest) -> Iterator[Dict[str, Any]]:
+        """Execute RAG pipeline and yield incremental token events followed by completion."""
+        logger.info("Executing streaming grounded answer generation", extra={"query": request.query})
+
+        # Step 1 & 2: Call existing RetrievalService
+        search_resp = self.retrieval_service.search(
+            query=request.query,
+            top_k=request.top_k,
+            score_threshold=request.score_threshold,
+            playlist_id=request.playlist_id,
+            video_id=request.video_id,
+            youtube_id=request.youtube_id,
+        )
+
+        if not search_resp.results:
+            logger.info("Retrieval returned 0 chunks for stream; yielding insufficient_context")
+            fallback_msg = "No relevant lecture transcript segments were found to answer this query."
+            yield {"event": "token", "data": {"delta": fallback_msg}}
+            yield {
+                "event": "complete",
+                "data": {
+                    "status": "insufficient_context",
+                    "answer": fallback_msg,
+                    "citations": [],
+                },
+            }
+            return
+
+        # Step 3: Context Assembly with token budgeting and citation indexing
+        context_res = self.context_builder.build_context(
+            query=request.query,
+            retrieved_chunks=search_resp.results,
+            system_prompt=SYSTEM_PROMPT_STREAM_V1,
+        )
+
+        # Step 4: Construct streaming messages
+        user_message_content = USER_PROMPT_STREAM_TEMPLATE.format(
+            context=context_res.context_text,
+            question=request.query,
+        )
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT_STREAM_V1},
+            {"role": "user", "content": user_message_content},
+        ]
+
+        # Step 5: Stream incremental deltas directly from Groq
+        answer_chunks: List[str] = []
+        stream_iter = self.groq_client.stream_chat_completion(messages=messages)
+        try:
+            for delta in stream_iter:
+                answer_chunks.append(delta)
+                yield {"event": "token", "data": {"delta": delta}}
+        finally:
+            if hasattr(stream_iter, "close"):
+                stream_iter.close()
+
+        # Step 6: Validate inline citations against retrieved source map
+        full_answer = "".join(answer_chunks).strip()
+        validated_citations = self._synthesize_citations(
+            raw_citations=[],
+            answer_text=full_answer,
+            source_map=context_res.source_map,
+        )
+        final_status = self._infer_stream_status(full_answer, validated_citations)
+
+        logger.info(
+            "Streaming answer generation complete",
+            extra={
+                "status": final_status,
+                "citations_count": len(validated_citations),
+                "chunks_used": context_res.chunks_included,
+            },
+        )
+
+        yield {
+            "event": "complete",
+            "data": {
+                "status": final_status,
+                "answer": full_answer,
+                "citations": [c.model_dump() for c in validated_citations],
+            },
+        }
 
     def close(self) -> None:
         """Release underlying retrieval embedding resources."""

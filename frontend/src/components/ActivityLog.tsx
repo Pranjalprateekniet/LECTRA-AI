@@ -57,7 +57,7 @@ export function ActivityLog({ events, loading }: ActivityLogProps) {
 
   return (
     <div className="bg-[#111111] border border-[#292929] rounded-xl overflow-hidden shadow-xs min-w-0">
-      <div className="p-3 sm:p-3.5 border-b border-[#292929] flex items-center justify-between gap-2 min-w-0">
+      <div className="p-3 sm:p-3.5 border-b border-[#292929] flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           <LayersIcon className="w-3.5 h-3.5 text-[#929292] shrink-0" />
           <h3 className="font-medium text-xs sm:text-sm text-[#F5F5F5] truncate">Live Activity Log</h3>

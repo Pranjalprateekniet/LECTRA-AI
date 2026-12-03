@@ -21,7 +21,6 @@ import {
   AlertCircleIcon,
   BotIcon,
   PlayIcon,
-  RefreshCwIcon,
   SendIcon,
   SparklesIcon,
   TrashIcon,
@@ -89,6 +88,7 @@ export function ChatInterface({
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [lastFailedQuery, setLastFailedQuery] = useState<string | null>(null);
 
   // Active Video Player Selection
   const [selectedCitation, setSelectedCitation] = useState<CitationItem | null>(() => {
@@ -105,12 +105,13 @@ export function ChatInterface({
     return null;
   });
 
-  // Mobile View Switcher ("chat" | "player")
-  const [mobileTab, setMobileTab] = useState<"chat" | "player">("chat");
-
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const isUserNearBottomRef = useRef<boolean>(true);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const playerSectionRef = useRef<HTMLDivElement>(null);
   const activeRequestIdRef = useRef<number>(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Hydrate chat history and citation state from localStorage on client mount
   useEffect(() => {
@@ -135,11 +136,11 @@ export function ChatInterface({
     setIsHydrated(true);
   }, []);
 
-  // Persist messages only AFTER initial hydration has completed
+  // Persist messages only AFTER initial hydration has completed (and avoid writing on every token)
   useEffect(() => {
-    if (!isHydrated) return;
+    if (!isHydrated || isLoading) return;
     saveChatHistory(messages);
-  }, [messages, isHydrated]);
+  }, [messages, isHydrated, isLoading]);
 
   // Persist selectedCitation only AFTER initial hydration has completed
   useEffect(() => {
@@ -147,17 +148,52 @@ export function ChatInterface({
     saveSelectedCitation(selectedCitation);
   }, [selectedCitation, isHydrated]);
 
-  // Auto-scroll to latest message
+  // Track whether user has manually scrolled away from bottom
+  const handleMessagesScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isUserNearBottomRef.current = distanceFromBottom < 80;
+  };
+
+  // Auto-scroll to latest message only if user hasn't scrolled up
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (!isUserNearBottomRef.current) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: isLoading ? "auto" : "smooth" });
   }, [messages, isLoading]);
+
+  // Abort active stream on unmount
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const handleSelectCitation = (citation: CitationItem) => {
     setSelectedCitation(citation);
-    // On mobile, auto-switch to player tab so the user sees the video immediately
+    // On mobile & tablet (< 1024px), smoothly scroll the stacked video player into view
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      setMobileTab("player");
+      playerSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
+  };
+
+  const handleCancelGeneration = () => {
+    if (!isLoading) return;
+    activeRequestIdRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.isStreaming
+          ? {
+              ...m,
+              isStreaming: false,
+              content: m.content || "Generation stopped.",
+            }
+          : m
+      )
+    );
+    setIsLoading(false);
   };
 
   const handleSend = async (queryText?: string) => {
@@ -165,61 +201,115 @@ export function ChatInterface({
     if (!q || isLoading) return;
 
     setErrorBanner(null);
-    setInputQuery("");
+    setLastFailedQuery(null);
+    if (queryText === undefined) {
+      setInputQuery("");
+    }
+    isUserNearBottomRef.current = true;
 
-    // Create user message
+    const playlistScope = selectedPlaylistId === "ALL" ? null : selectedPlaylistId;
     const userMsg: ChatMessage = {
       id: generateMessageId("user"),
       role: "user",
       content: q,
       timestamp: new Date().toISOString(),
-      playlist_id: selectedPlaylistId === "ALL" ? null : selectedPlaylistId,
+      playlist_id: playlistScope,
     };
 
-    setMessages((prev) => [...prev, userMsg]);
+    const assistantMsgId = generateMessageId("assistant");
+    const placeholderAssistantMsg: ChatMessage = {
+      id: assistantMsgId,
+      role: "assistant",
+      content: "",
+      status: "answered",
+      citations: [],
+      timestamp: new Date().toISOString(),
+      playlist_id: playlistScope,
+      isStreaming: true,
+    };
+
+    setMessages((prev) => [...prev, userMsg, placeholderAssistantMsg]);
     setIsLoading(true);
+
     const currentRequestId = ++activeRequestIdRef.current;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
-      const response = await api.generateAnswer({
-        query: q,
-        playlist_id: selectedPlaylistId === "ALL" ? null : selectedPlaylistId,
-      });
+      await api.streamAnswer(
+        {
+          query: q,
+          playlist_id: playlistScope,
+        },
+        {
+          onToken: (delta) => {
+            if (currentRequestId !== activeRequestIdRef.current) return;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId ? { ...m, content: m.content + delta } : m
+              )
+            );
+          },
+          onComplete: (response) => {
+            if (currentRequestId !== activeRequestIdRef.current) return;
 
-      // Prevent stale asynchronous responses from updating state
-      if (currentRequestId !== activeRequestIdRef.current) {
-        return;
-      }
+            const decoratedCitations: CitationItem[] = (response.citations || []).map((c) => ({
+              ...c,
+              message_id: assistantMsgId,
+            }));
 
-      const assistantMsgId = generateMessageId("assistant");
-      const decoratedCitations: CitationItem[] = (response.citations || []).map((c) => ({
-        ...c,
-        message_id: assistantMsgId,
-      }));
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      content: response.answer || m.content,
+                      status: response.status,
+                      citations: decoratedCitations,
+                      isStreaming: false,
+                    }
+                  : m
+              )
+            );
 
-      const assistantMsg: ChatMessage = {
-        id: assistantMsgId,
-        role: "assistant",
-        content: response.answer,
-        status: response.status,
-        citations: decoratedCitations,
-        timestamp: new Date().toISOString(),
-        playlist_id: selectedPlaylistId === "ALL" ? null : selectedPlaylistId,
-      };
-
-      setMessages((prev) => [...prev, assistantMsg]);
-
-      // Automatic video selection after every new answer
-      const firstValid = findFirstValidCitation(decoratedCitations);
-      setSelectedCitation(firstValid);
+            // Automatic video selection after every completed answer
+            const firstValid = findFirstValidCitation(decoratedCitations);
+            setSelectedCitation(firstValid);
+          },
+        },
+        controller.signal
+      );
     } catch (err: unknown) {
       if (currentRequestId !== activeRequestIdRef.current) {
         return;
       }
+      if (err instanceof Error && err.name === "AbortError") {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  isStreaming: false,
+                  content: m.content || "Generation stopped.",
+                }
+              : m
+          )
+        );
+        return;
+      }
+
       const errDetail = err instanceof Error ? err.message : "Failed to generate answer";
       setErrorBanner(errDetail);
+      setLastFailedQuery(q);
+      setMessages((prev) =>
+        prev
+          .map((m) => (m.id === assistantMsgId ? { ...m, isStreaming: false } : m))
+          .filter((m) => !(m.id === assistantMsgId && !m.content.trim()))
+      );
     } finally {
       if (currentRequestId === activeRequestIdRef.current) {
+        abortControllerRef.current = null;
         setIsLoading(false);
       }
     }
@@ -236,9 +326,12 @@ export function ChatInterface({
     if (messages.length === 0) return;
     if (window.confirm("Are you sure you want to clear the conversation history?")) {
       activeRequestIdRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
       setMessages([]);
       setSelectedCitation(null);
       setErrorBanner(null);
+      setLastFailedQuery(null);
       setIsLoading(false);
       clearChatStorage();
     }
@@ -254,23 +347,23 @@ export function ChatInterface({
   const activePlaylist = playlists.find((p) => p.id === selectedPlaylistId);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-110px)] min-h-[580px] bg-[#111111] border border-[#292929] rounded-xl overflow-hidden min-w-0 w-full shadow-xs">
+    <div className="flex flex-col flex-1 min-h-0 bg-[#111111] border border-[#292929] rounded-xl overflow-hidden min-w-0 w-full shadow-xs">
       {/* Top Filter & Control Bar */}
-      <div className="px-3 sm:px-4 py-2 border-b border-[#292929] bg-[#111111] flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+      <div className="px-3 sm:px-4 py-2 border-b border-[#292929] bg-[#111111] flex flex-wrap items-center justify-between gap-2 sm:gap-2.5 min-w-0 shrink-0">
         {/* Left: Playlist Scope Selector */}
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1 sm:flex-initial">
           <label
             htmlFor="playlist-scope-select"
             className="text-[11px] font-medium text-[#929292] uppercase tracking-wider shrink-0"
           >
             Scope:
           </label>
-          <div className="relative min-w-0">
+          <div className="relative min-w-0 flex-1 sm:flex-initial">
             <select
               id="playlist-scope-select"
               value={selectedPlaylistId}
               onChange={handleScopeChange}
-              className="text-xs bg-[#181818] border border-[#292929] rounded-md px-2.5 py-1 text-[#F5F5F5] focus:outline-none focus:border-[#444] font-medium max-w-[200px] sm:max-w-[280px] truncate"
+              className="w-full sm:w-auto text-xs bg-[#181818] border border-[#292929] rounded-md px-2.5 py-1.5 sm:py-1 text-[#F5F5F5] focus:outline-none focus:border-[#444] font-medium sm:max-w-[260px] md:max-w-[320px] truncate min-h-[34px] sm:min-h-0"
             >
               <option value="ALL">All Indexed Playlists</option>
               {playlists.map((pl) => (
@@ -282,46 +375,32 @@ export function ChatInterface({
           </div>
 
           {activePlaylist && (
-            <span className="hidden xl:inline text-[11px] text-[#626262] font-mono truncate">
+            <span className="hidden xl:inline text-[11px] text-[#626262] font-mono truncate shrink-0">
               {activePlaylist.video_count} videos
             </span>
           )}
         </div>
 
-        {/* Center: Mobile View Toggle (hidden on desktop lg) */}
-        <div className="flex lg:hidden items-center bg-[#181818] p-0.5 rounded-md border border-[#292929] text-xs">
-          <button
-            onClick={() => setMobileTab("chat")}
-            className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-              mobileTab === "chat"
-                ? "bg-[#202020] text-[#F5F5F5] border border-[#292929]"
-                : "text-[#929292] hover:text-[#F5F5F5]"
-            }`}
-          >
-            Chat
-          </button>
-          <button
-            onClick={() => setMobileTab("player")}
-            className={`px-2.5 py-1 rounded text-xs font-medium transition-colors flex items-center gap-1 ${
-              mobileTab === "player"
-                ? "bg-[#202020] text-[#F5F5F5] border border-[#292929]"
-                : "text-[#929292] hover:text-[#F5F5F5]"
-            }`}
-          >
-            <PlayIcon className="w-3 h-3 text-[#F5F5F5]" />
-            <span>Lecture Video</span>
-            {selectedCitation && (
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            )}
-          </button>
-        </div>
-
         {/* Right: Actions */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {selectedCitation && (
+            <button
+              type="button"
+              onClick={() =>
+                playerSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+              }
+              className="lg:hidden text-xs text-[#F5F5F5] px-2 py-1 rounded-md border border-[#292929] bg-[#181818] hover:bg-[#202020] transition-colors flex items-center gap-1.5 font-medium min-h-[34px]"
+              title="Jump to Lecture Video Player"
+            >
+              <PlayIcon className="w-3 h-3 text-emerald-400" />
+              <span>Video</span>
+            </button>
+          )}
+
           {messages.length > 0 && (
             <button
               onClick={handleClearHistory}
-              className="text-xs text-[#929292] hover:text-[#F5F5F5] px-2 py-1 rounded-md border border-[#292929] hover:bg-[#181818] transition-colors flex items-center gap-1.5 font-mono"
+              className="text-xs text-[#929292] hover:text-[#F5F5F5] px-2 py-1 rounded-md border border-[#292929] hover:bg-[#181818] transition-colors flex items-center gap-1.5 font-mono min-h-[34px] sm:min-h-0"
               title="Clear Chat"
               aria-label="Clear Chat"
             >
@@ -330,56 +409,56 @@ export function ChatInterface({
             </button>
           )}
 
-          <div className="flex items-center gap-1.5 text-[11px] font-mono text-[#929292] bg-[#181818] px-2 py-1 rounded-md border border-[#292929]">
-            <SparklesIcon className="w-3 h-3 text-[#929292]" />
+          <div className="flex items-center gap-1.5 text-[11px] font-mono text-[#929292] bg-[#181818] px-2 py-1 rounded-md border border-[#292929] min-h-[34px] sm:min-h-0">
+            <SparklesIcon className="w-3 h-3 text-[#929292] shrink-0" />
             <span className="hidden sm:inline">Groq GPT-OSS-120B</span>
           </div>
         </div>
       </div>
 
-      {/* Main Split-Screen Workspace */}
-      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden min-w-0 w-full">
-        {/* LEFT PANEL: Chat Interface (50% on desktop) */}
-        <div
-          className={`w-full lg:w-1/2 flex flex-col h-full border-b lg:border-b-0 lg:border-r border-[#292929] bg-[#0E0E0E] min-w-0 ${
-            mobileTab === "chat" ? "flex" : "hidden lg:flex"
-          }`}
-        >
+      {/* Main Split-Screen Workspace (Stacked on < 1024px, Two-Column on >= 1024px) */}
+      <div className="flex-1 flex flex-col lg:flex-row lg:overflow-hidden min-h-0 min-w-0 w-full">
+        {/* LEFT / TOP PANEL: Chat Interface (50% on desktop) */}
+        <div className="w-full lg:w-1/2 flex flex-col h-[56dvh] min-h-[360px] max-h-[540px] md:h-[52dvh] md:max-h-[580px] lg:h-full lg:max-h-none lg:min-h-0 border-b lg:border-b-0 lg:border-r border-[#292929] bg-[#0E0E0E] min-w-0">
           {/* Scrollable Conversation History */}
-          <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3 min-w-0">
+          <div
+            ref={scrollContainerRef}
+            onScroll={handleMessagesScroll}
+            className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3 min-w-0 min-h-0"
+          >
             {/* Empty State */}
             {messages.length === 0 && (
-              <div className="max-w-lg mx-auto py-8 text-center space-y-5 min-w-0">
+              <div className="max-w-lg w-full mx-auto py-4 sm:py-6 text-center space-y-4 sm:space-y-5 min-w-0">
                 <div className="w-10 h-10 rounded-md bg-[#181818] border border-[#292929] flex items-center justify-center mx-auto text-[#929292]">
                   <BotIcon className="w-5 h-5" />
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-1 px-1">
                   <h3 className="text-sm font-semibold text-[#F5F5F5]">
                     Lectra Revision Chatbot
                   </h3>
                   <p className="text-xs text-[#929292] max-w-sm mx-auto leading-relaxed">
                     Ask questions about your lectures. Answers cite exact timestamps.
-                    Click any citation to load the video in the split-screen player.
+                    Click any citation to load the video in the lecture player.
                   </p>
                 </div>
 
                 {/* Quick Starter Chips */}
-                <div className="space-y-2 pt-2">
-                  <span className="text-[10px] font-medium text-[#626262] uppercase tracking-wider">
+                <div className="space-y-2 pt-1 min-w-0">
+                  <span className="text-[10px] font-medium text-[#626262] uppercase tracking-wider block">
                     Example revision queries
                   </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-left w-full min-w-0">
                     {STARTER_QUESTIONS.map((item, idx) => (
                       <button
                         key={idx}
                         onClick={() => handleSend(item.query)}
-                        className="p-2.5 rounded-md bg-[#181818] border border-[#292929] hover:border-[#383838] hover:bg-[#202020] transition-colors group text-left min-w-0"
+                        className="w-full p-2.5 rounded-md bg-[#181818] border border-[#292929] hover:border-[#383838] hover:bg-[#202020] transition-colors group text-left min-w-0"
                       >
                         <div className="text-xs font-medium text-[#F5F5F5] group-hover:text-white transition-colors truncate">
                           {item.title}
                         </div>
-                        <div className="text-[11px] text-[#929292] truncate mt-0.5">
+                        <div className="text-[11px] text-[#929292] line-clamp-2 mt-0.5 leading-snug">
                           {item.query}
                         </div>
                       </button>
@@ -399,27 +478,27 @@ export function ChatInterface({
               />
             ))}
 
-            {/* Generating Indicator Bubble */}
-            {isLoading && (
-              <div className="flex gap-2.5 max-w-xl mr-auto min-w-0 animate-fade-in">
-                <div className="w-6 h-6 rounded-md bg-[#181818] border border-[#292929] flex items-center justify-center shrink-0 text-[#929292] mt-0.5">
-                  <BotIcon className="w-3.5 h-3.5" />
-                </div>
-                <div className="bg-[#181818] border border-[#292929] rounded-lg p-2.5 text-xs text-[#929292] font-mono flex items-center gap-2">
-                  <RefreshCwIcon className="w-3.5 h-3.5 animate-spin text-[#929292]" />
-                  <span>Retrieving lecture context and generating grounded answer...</span>
-                </div>
-              </div>
-            )}
-
-            {/* Error Banner */}
+            {/* Error Banner with Retry */}
             {errorBanner && (
               <div className="flex items-center gap-2 p-2.5 rounded-md bg-[#181818] border border-[#292929] text-xs text-[#F5F5F5] min-w-0">
                 <AlertCircleIcon className="w-4 h-4 shrink-0 text-rose-400" />
                 <span className="flex-1 break-words">{errorBanner}</span>
+                {lastFailedQuery && !isLoading && (
+                  <button
+                    type="button"
+                    onClick={() => handleSend(lastFailedQuery)}
+                    className="px-2 py-1 rounded bg-[#202020] hover:bg-[#292929] border border-[#383838] text-[11px] font-mono text-[#F5F5F5] shrink-0 transition-colors"
+                  >
+                    Retry
+                  </button>
+                )}
                 <button
-                  onClick={() => setErrorBanner(null)}
-                  className="text-[#626262] hover:text-[#F5F5F5] text-xs font-mono ml-2 shrink-0"
+                  onClick={() => {
+                    setErrorBanner(null);
+                    setLastFailedQuery(null);
+                  }}
+                  className="text-[#626262] hover:text-[#F5F5F5] text-xs font-mono ml-1 shrink-0"
+                  aria-label="Dismiss error"
                 >
                   ✕
                 </button>
@@ -430,8 +509,8 @@ export function ChatInterface({
           </div>
 
           {/* Compact Bottom Message Input Bar */}
-          <div className="p-2.5 sm:p-3 border-t border-[#292929] bg-[#111111] min-w-0">
-            <div className="flex gap-2 items-center min-w-0">
+          <div className="p-2.5 sm:p-3 border-t border-[#292929] bg-[#111111] min-w-0 shrink-0">
+            <div className="flex gap-2 items-end sm:items-center min-w-0">
               <div className="relative flex-1 min-w-0">
                 <textarea
                   ref={textareaRef}
@@ -441,35 +520,44 @@ export function ChatInterface({
                   placeholder="Ask a question about your revision lectures..."
                   rows={1}
                   disabled={isLoading}
-                  className="w-full resize-none px-3 py-2 rounded-md bg-[#181818] border border-[#292929] focus:border-[#444] text-[#F5F5F5] text-xs sm:text-sm placeholder-[#626262] outline-none transition-colors disabled:opacity-50 min-h-[38px] max-h-[96px]"
+                  className="w-full resize-none px-3 py-2 rounded-md bg-[#181818] border border-[#292929] focus:border-[#444] text-[#F5F5F5] text-sm placeholder-[#626262] outline-none transition-colors disabled:opacity-50 min-h-[40px] sm:min-h-[38px] max-h-[96px]"
                 />
               </div>
 
-              <button
-                onClick={() => handleSend()}
-                disabled={isLoading || !inputQuery.trim()}
-                className="px-3.5 py-2 rounded-md bg-[#F5F5F5] hover:bg-[#E5E5E5] disabled:bg-[#202020] disabled:text-[#626262] text-[#0A0A0A] font-medium text-xs transition-colors flex items-center justify-center gap-1.5 shrink-0 shadow-xs h-[38px]"
-                title="Send query (Enter)"
-              >
-                {isLoading ? (
-                  <RefreshCwIcon className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <SendIcon className="w-3.5 h-3.5" />
-                )}
-                <span className="hidden sm:inline">Send</span>
-              </button>
+              {isLoading ? (
+                <button
+                  type="button"
+                  onClick={handleCancelGeneration}
+                  className="px-3.5 py-2 rounded-md bg-[#202020] hover:bg-[#292929] border border-[#383838] text-[#F5F5F5] font-medium text-xs transition-colors flex items-center justify-center gap-1.5 shrink-0 shadow-xs min-h-[40px] min-w-[44px] sm:min-h-[38px]"
+                  title="Stop generating"
+                  aria-label="Stop generating"
+                >
+                  <span className="w-2.5 h-2.5 rounded-[2px] bg-[#F5F5F5] shrink-0" />
+                  <span className="hidden sm:inline">Stop</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => handleSend()}
+                  disabled={!inputQuery.trim()}
+                  className="px-3.5 py-2 rounded-md bg-[#F5F5F5] hover:bg-[#E5E5E5] disabled:bg-[#202020] disabled:text-[#626262] text-[#0A0A0A] font-medium text-xs transition-colors flex items-center justify-center gap-1.5 shrink-0 shadow-xs min-h-[40px] min-w-[44px] sm:min-h-[38px]"
+                  title="Send query (Enter)"
+                  aria-label="Send query"
+                >
+                  <SendIcon className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                  <span className="hidden sm:inline">Send</span>
+                </button>
+              )}
             </div>
-            <p className="text-[10px] text-[#626262] text-center mt-1 font-mono">
+            <p className="hidden sm:block text-[10px] text-[#626262] text-center mt-1 font-mono">
               Press <kbd className="px-1 py-0.2 rounded bg-[#181818] border border-[#292929] text-[#929292]">Enter</kbd> to send, <kbd className="px-1 py-0.2 rounded bg-[#181818] border border-[#292929] text-[#929292]">Shift + Enter</kbd> for new line
             </p>
           </div>
         </div>
 
-        {/* RIGHT PANEL: Embedded YouTube Lecture Player (50% on desktop) */}
+        {/* RIGHT / BOTTOM PANEL: Embedded YouTube Lecture Player (50% on desktop) */}
         <div
-          className={`w-full lg:w-1/2 h-full p-3 sm:p-4 overflow-y-auto bg-[#111111] min-w-0 ${
-            mobileTab === "player" ? "flex flex-col" : "hidden lg:flex lg:flex-col"
-          }`}
+          ref={playerSectionRef}
+          className="w-full lg:w-1/2 lg:h-full min-h-0 p-3 sm:p-4 lg:overflow-y-auto bg-[#111111] min-w-0 flex flex-col"
         >
           <YouTubePlayerPanel selectedCitation={selectedCitation} />
         </div>

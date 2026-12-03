@@ -163,4 +163,14 @@ export interface ChatMessage {
   citations?: CitationItem[];
   timestamp: string;
   playlist_id?: string | null;
+  isStreaming?: boolean;
+}
+
+export interface StreamTokenPayload {
+  delta: string;
+}
+
+export interface StreamErrorPayload {
+  code?: string;
+  detail: string;
 }
