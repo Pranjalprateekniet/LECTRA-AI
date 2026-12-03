@@ -22,58 +22,44 @@ concurrency:
 
 jobs:
   deploy:
-    name: Deploy to AWS EC2
-    runs-on: ubuntu-latest
+    name: Deploy backend on EC2
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
 
     steps:
-      - name: Configure SSH
-        env:
-          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
-          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+      - name: Deploy latest master commit
         run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-
-          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/lectra_key
-          chmod 600 ~/.ssh/lectra_key
-
-          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-
-      - name: Deploy backend on EC2
-        env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
-        run: |
-          ssh -i ~/.ssh/lectra_key \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            "$EC2_USER@$EC2_HOST" 'bash -s' <<'REMOTE'
           set -Eeuo pipefail
 
           cd /home/ubuntu/LECTRA-AI
+
+          echo "Checking EC2 repository..."
 
           if [[ -n "$(git status --porcelain)" ]]; then
             echo "ERROR: EC2 repository has uncommitted changes."
             exit 1
           fi
 
+          echo "Fetching latest code..."
           git fetch origin master
           git merge --ff-only origin/master
 
+          echo "Restarting backend..."
           sudo -n systemctl restart lectra-backend
 
+          echo "Checking backend health..."
+
           for attempt in {1..30}; do
-            if curl -fsS http://127.0.0.1:8000/api/v1/health >/dev/null; then
+            if curl -fsS http://127.0.0.1:8000/api/v1/health; then
+              echo
               echo "Backend health check passed."
               sudo -n systemctl is-active --quiet lectra-backend
               exit 0
             fi
+
             sleep 2
           done
 
           echo "ERROR: Backend health check failed."
-          sudo -n journalctl -u lectra-backend -n 60 --no-pager
+          sudo -n systemctl status lectra-backend --no-pager || true
           exit 1
-          REMOTE
