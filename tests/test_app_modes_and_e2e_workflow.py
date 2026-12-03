@@ -51,7 +51,7 @@ def test_user_mode_uses_local_qdrant_vector_store():
     """In USER mode, QdrantVectorStore instantiates local embedded client."""
     from lectra_core.vectorstore.qdrant import QdrantVectorStore
 
-    s = Settings(app_mode="USER", retrieval_api_url=None)
+    s = Settings(app_mode="USER", retrieval_api_url=None, qdrant_url=None, qdrant_api_key=None)
     vs = QdrantVectorStore(settings=s)
     assert vs.is_local is True
     assert vs.collection_name == "revision_chunks"
@@ -94,7 +94,9 @@ def test_fastapi_dependency_injection_consistency():
     from lectra_core.retrieval.service import RetrievalService
 
     # 1. USER mode without RETRIEVAL_API_URL -> local RetrievalService
-    user_local_settings = Settings(app_mode="USER", retrieval_api_url=None)
+    user_local_settings = Settings(
+        app_mode="USER", retrieval_api_url=None, qdrant_url=None, qdrant_api_key=None
+    )
     retrieval_svc = get_retrieval_service(settings=user_local_settings)
     assert isinstance(retrieval_svc, RetrievalService)
     assert retrieval_svc.vector_store.is_local is True
@@ -163,6 +165,8 @@ def test_user_mode_blocks_video_retry_with_403(tmp_path):
 def test_user_mode_health_endpoint_reports_user_mode(tmp_path):
     user_settings = Settings(
         app_mode="USER",
+        qdrant_url=None,
+        qdrant_api_key=None,
         sqlite_path=tmp_path / "test_user.db",
         database_url=f"sqlite:///{tmp_path}/test_user.db",
     )
@@ -351,7 +355,9 @@ def test_local_retrieval_service_reads_local_qdrant():
     from lectra_core.retrieval.schemas import RetrievalQuery
     from lectra_core.retrieval.service import RetrievalService
 
-    user_settings = Settings(app_mode="USER", retrieval_api_url=None)
+    user_settings = Settings(
+        app_mode="USER", retrieval_api_url=None, qdrant_url=None, qdrant_api_key=None
+    )
     mock_embedding = MagicMock()
     # Return dummy unit vector
     mock_embedding.embed_query.return_value = [0.01] * 768
@@ -374,7 +380,9 @@ def test_local_retrieval_playlist_filtering():
     from lectra_core.retrieval.schemas import RetrievalQuery
     from lectra_core.retrieval.service import RetrievalService
 
-    user_settings = Settings(app_mode="USER", retrieval_api_url=None)
+    user_settings = Settings(
+        app_mode="USER", retrieval_api_url=None, qdrant_url=None, qdrant_api_key=None
+    )
     mock_embedding = MagicMock()
     mock_embedding.embed_query.return_value = [0.01] * 768
 
@@ -407,6 +415,8 @@ def test_query_endpoint_returns_timestamped_citations(tmp_path):
     user_settings = Settings(
         app_mode="USER",
         retrieval_api_url=None,
+        qdrant_url=None,
+        qdrant_api_key=None,
         groq_api_key="gsk_test_student_groq_key",
         sqlite_path=tmp_path / "user_test.db",
         database_url=f"sqlite:///{tmp_path}/user_test.db",

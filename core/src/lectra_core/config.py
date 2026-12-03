@@ -57,6 +57,41 @@ class Settings(BaseSettings):
     backend_host: str = "127.0.0.1"
     backend_port: int = Field(default=8000, ge=1, le=65535)
     frontend_port: int = Field(default=3000, ge=1, le=65535)
+    cors_origins: list[str] = Field(default_factory=list)
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def validate_cors_origins(cls, v: Any) -> list[str]:
+        if v is None:
+            return []
+        if isinstance(v, str):
+            origins = [item.strip().rstrip("/") for item in v.split(",") if item.strip()]
+        elif isinstance(v, (list, tuple)):
+            origins = [str(item).strip().rstrip("/") for item in v if str(item).strip()]
+        else:
+            return []
+        for origin in origins:
+            if origin == "*":
+                raise ValueError("CORS_ORIGINS must not contain wildcard '*'.")
+            if not (origin.startswith("http://") or origin.startswith("https://")):
+                raise ValueError(f"Invalid CORS origin {origin!r}: must start with http:// or https://")
+        return origins
+
+    # Rate Limiting (Public Query & Answer Endpoints)
+    rate_limit_enabled: bool = True
+    rate_limit_per_minute: int = Field(default=10, ge=1)
+    rate_limit_per_hour: int = Field(default=100, ge=1)
+    trusted_proxies: list[str] = Field(default_factory=lambda: ["127.0.0.1", "::1"])
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def validate_trusted_proxies(cls, v: Any) -> list[str]:
+        if isinstance(v, str):
+            items = [item.strip() for item in v.split(",") if item.strip()]
+            return items or ["127.0.0.1", "::1"]
+        if isinstance(v, (list, tuple)):
+            return [str(item).strip() for item in v if str(item).strip()] or ["127.0.0.1", "::1"]
+        return ["127.0.0.1", "::1"]
 
     # Persistent Storage Paths (Resolved consistently relative to PROJECT_ROOT)
     data_dir: Path = Path("data")
@@ -78,6 +113,7 @@ class Settings(BaseSettings):
     qdrant_path: Path = Path("data/qdrant")
     qdrant_url: Optional[str] = "http://localhost:6333"
     qdrant_collection_name: str = "revision_chunks"
+    qdrant_playlists_collection_name: str = "revision_playlists"
     qdrant_api_key: Optional[str] = None
 
     @field_validator("qdrant_path", mode="before")
@@ -109,11 +145,47 @@ class Settings(BaseSettings):
             return None
         return v
 
-    # Embeddings — Phase 5
+    # Embeddings — Phase 5 & Phase 3B (optional hosted query embedding)
+    embedding_provider: Literal["local", "hosted"] = "local"
     embedding_model_name: str = "google/embeddinggemma-2"
     embedding_device: Literal["cpu", "cuda", "auto"] = "cuda"
     embedding_batch_size: int = Field(default=8, ge=1)
     embedding_dimensions: int = 768
+    embedding_api_url: Optional[str] = None
+    embedding_api_key: Optional[str] = None
+    embedding_api_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
+
+    @field_validator("embedding_provider", mode="before")
+    @classmethod
+    def validate_embedding_provider(cls, v: Any) -> str:
+        if isinstance(v, str):
+            v_clean = v.strip().lower()
+            if v_clean in ("local", "hosted"):
+                return v_clean
+            raise ValueError(
+                f"Invalid EMBEDDING_PROVIDER: {v!r}. Must be 'local' or 'hosted'."
+            )
+        return "local"
+
+    @field_validator("embedding_api_url", mode="before")
+    @classmethod
+    def validate_embedding_api_url(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        v = str(v).strip()
+        if not v:
+            return None
+        if not (v.startswith("http://") or v.startswith("https://")):
+            raise ValueError("EMBEDDING_API_URL must start with http:// or https://")
+        return v
+
+    @field_validator("embedding_api_key", mode="before")
+    @classmethod
+    def validate_embedding_api_key(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        v = str(v).strip()
+        return v if v else None
 
     # Retrieval — Phase 6 & Hosted Retrieval API (Optional)
     retrieval_api_url: Optional[str] = None
@@ -135,6 +207,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_mode_requirements(self) -> "Settings":
+        if self.embedding_provider == "hosted":
+            if not (self.embedding_api_url and self.embedding_api_key):
+                raise ValueError(
+                    "Configuration error: EMBEDDING_PROVIDER='hosted' requires both "
+                    "EMBEDDING_API_URL and EMBEDDING_API_KEY to be configured."
+                )
+
         if self.app_mode == "USER":
             # In USER mode, local persistent Qdrant at qdrant_path is the default.
             # RETRIEVAL_API_URL and cloud QDRANT_URL / QDRANT_API_KEY are NOT required.

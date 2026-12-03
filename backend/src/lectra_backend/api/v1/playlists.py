@@ -4,7 +4,11 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from lectra_backend.dependencies import get_db_session
+from lectra_backend.dependencies import (
+    get_db_session,
+    get_optional_db_session,
+    require_developer_mode,
+)
 from lectra_core.config import Settings, get_settings
 from lectra_core.db.models import (
     Job,
@@ -216,7 +220,12 @@ def _get_playlist_counts(db: Session, playlist_id: str) -> Dict[str, int]:
 # --- Endpoints ---
 
 
-@router.post("", response_model=PlaylistSubmitResponse, status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "",
+    response_model=PlaylistSubmitResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_developer_mode)],
+)
 def submit_playlist(
     payload: PlaylistSubmitRequest,
     db: Session = Depends(get_db_session),
@@ -307,8 +316,26 @@ def submit_playlist(
 
 
 @router.get("", response_model=List[PlaylistResponse])
-def list_playlists(db: Session = Depends(get_db_session)) -> List[PlaylistResponse]:
+def list_playlists(
+    settings: Settings = Depends(get_settings),
+    db: Optional[Session] = Depends(get_optional_db_session),
+) -> List[PlaylistResponse]:
     """List all registered playlists with progress metrics."""
+    if settings.app_mode == "USER":
+        from lectra_core.vectorstore.qdrant import QdrantVectorStore
+
+        try:
+            with QdrantVectorStore(settings=settings) as vs:
+                records = vs.list_playlists()
+        except Exception as exc:
+            logger.error("Failed to list playlists from Qdrant", extra={"error": str(exc)})
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Playlist metadata store is currently unavailable.",
+            ) from exc
+        return [PlaylistResponse(**record) for record in records]
+
+    assert db is not None
     playlists = db.scalars(select(Playlist).order_by(Playlist.created_at.desc())).all()
     results: List[PlaylistResponse] = []
 
@@ -345,8 +372,36 @@ def list_playlists(db: Session = Depends(get_db_session)) -> List[PlaylistRespon
 
 
 @router.get("/{playlist_id}", response_model=PlaylistResponse)
-def get_playlist(playlist_id: str, db: Session = Depends(get_db_session)) -> PlaylistResponse:
+def get_playlist(
+    playlist_id: str,
+    settings: Settings = Depends(get_settings),
+    db: Optional[Session] = Depends(get_optional_db_session),
+) -> PlaylistResponse:
     """Get metadata and counts for a single playlist by internal UUID or YouTube ID."""
+    if settings.app_mode == "USER":
+        from lectra_core.vectorstore.qdrant import QdrantVectorStore
+
+        try:
+            with QdrantVectorStore(settings=settings) as vs:
+                record = vs.get_playlist(playlist_id)
+        except Exception as exc:
+            logger.error(
+                "Failed to fetch playlist from Qdrant",
+                extra={"playlist_id": playlist_id, "error": str(exc)},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Playlist metadata store is currently unavailable.",
+            ) from exc
+
+        if record is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Playlist '{playlist_id}' not found.",
+            )
+        return PlaylistResponse(**record)
+
+    assert db is not None
     playlist = _find_playlist(db, playlist_id)
     if playlist is None:
         raise HTTPException(
@@ -382,7 +437,11 @@ def get_playlist(playlist_id: str, db: Session = Depends(get_db_session)) -> Pla
     )
 
 
-@router.get("/{playlist_id}/status", response_model=PlaylistStatusResponse)
+@router.get(
+    "/{playlist_id}/status",
+    response_model=PlaylistStatusResponse,
+    dependencies=[Depends(require_developer_mode)],
+)
 def get_playlist_status(
     playlist_id: str, db: Session = Depends(get_db_session)
 ) -> PlaylistStatusResponse:
@@ -435,7 +494,11 @@ def get_playlist_status(
     )
 
 
-@router.get("/{playlist_id}/videos", response_model=List[VideoResponse])
+@router.get(
+    "/{playlist_id}/videos",
+    response_model=List[VideoResponse],
+    dependencies=[Depends(require_developer_mode)],
+)
 def get_playlist_videos(
     playlist_id: str, db: Session = Depends(get_db_session)
 ) -> List[VideoResponse]:
@@ -537,7 +600,11 @@ def get_playlist_videos(
     return result
 
 
-@router.get("/{playlist_id}/activity", response_model=List[ActivityEventResponse])
+@router.get(
+    "/{playlist_id}/activity",
+    response_model=List[ActivityEventResponse],
+    dependencies=[Depends(require_developer_mode)],
+)
 def get_playlist_activity(
     playlist_id: str,
     limit: int = 50,
@@ -638,7 +705,11 @@ def get_playlist_activity(
     return events[:limit]
 
 
-@router.post("/{playlist_id}/retry", response_model=RetryResponse)
+@router.post(
+    "/{playlist_id}/retry",
+    response_model=RetryResponse,
+    dependencies=[Depends(require_developer_mode)],
+)
 def retry_playlist_ingestion(
     playlist_id: str,
     db: Session = Depends(get_db_session),
@@ -710,7 +781,11 @@ def retry_playlist_ingestion(
     )
 
 
-@router.post("/videos/{video_id}/retry", response_model=RetryResponse)
+@router.post(
+    "/videos/{video_id}/retry",
+    response_model=RetryResponse,
+    dependencies=[Depends(require_developer_mode)],
+)
 def retry_video_ingestion(
     video_id: str,
     db: Session = Depends(get_db_session),
@@ -769,7 +844,11 @@ def retry_video_ingestion(
     )
 
 
-@router.delete("/{playlist_id}/videos/{video_id}", response_model=VideoDeleteResponse)
+@router.delete(
+    "/{playlist_id}/videos/{video_id}",
+    response_model=VideoDeleteResponse,
+    dependencies=[Depends(require_developer_mode)],
+)
 def delete_playlist_video(
     playlist_id: str,
     video_id: str,
@@ -866,6 +945,17 @@ def delete_playlist_video(
     )
     playlist.video_count = int(new_video_count)
     db.commit()
+
+    # 6. Synchronize playlist metadata to Qdrant
+    try:
+        from lectra_core.vectorstore.playlist_metadata import sync_playlist_metadata
+
+        sync_playlist_metadata(db, playlist.id, settings=settings)
+    except Exception as exc:
+        logger.warning(
+            "Failed to synchronize playlist metadata after video deletion",
+            extra={"playlist_id": playlist.id, "video_id": video_id, "error": str(exc)},
+        )
 
     logger.info(
         "Successfully deleted video from playlist",

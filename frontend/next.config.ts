@@ -13,11 +13,22 @@ const nextConfig: NextConfig = {
     },
   },
   async rewrites() {
-    const backendUrl = process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8000";
+    const configuredBackendUrl = process.env.BACKEND_INTERNAL_URL?.trim().replace(/\/+$/, "");
+    if (!configuredBackendUrl) {
+      if (process.env.NODE_ENV === "production") {
+        return [];
+      }
+      return [
+        {
+          source: "/api/:path*",
+          destination: "http://127.0.0.1:8000/api/:path*",
+        },
+      ];
+    }
     return [
       {
         source: "/api/:path*",
-        destination: `${backendUrl}/api/:path*`,
+        destination: `${configuredBackendUrl}/api/:path*`,
       },
     ];
   },

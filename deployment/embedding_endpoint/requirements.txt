@@ -1,0 +1,4 @@
+# Deployment-specific dependencies for the custom EmbeddingGemma 2 inference handler.
+# Kept separate from the main backend requirements so the EC2 backend does not install PyTorch.
+torch>=2.0.0
+transformers>=4.40.0

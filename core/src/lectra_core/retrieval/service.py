@@ -3,8 +3,9 @@
 from typing import Any, Dict, List, Optional
 
 from lectra_core.config import Settings, get_settings
-from lectra_core.embeddings.service import EmbeddingService
+from lectra_core.embeddings.base import EmbeddingProvider
 from lectra_core.logging import get_logger
+from lectra_core.retrieval.exceptions import RetrievalError
 from lectra_core.retrieval.filters import build_qdrant_filter
 from lectra_core.retrieval.schemas import (
     RetrievalFilter,
@@ -17,8 +18,16 @@ from lectra_core.vectorstore.qdrant import QdrantVectorStore
 logger = get_logger("lectra.retrieval.service")
 
 
-class RetrievalError(Exception):
-    """Raised when vector retrieval encounters an unexpected backend failure."""
+def _default_embedding_provider(settings: Settings) -> EmbeddingProvider:
+    """Select hosted or local embedding provider based on settings without eager torch import."""
+    if settings.app_mode == "USER" and settings.embedding_provider == "hosted":
+        from lectra_core.embeddings.hosted import HostedEmbeddingClient
+
+        return HostedEmbeddingClient(settings=settings)
+
+    from lectra_core.embeddings.service import EmbeddingService
+
+    return EmbeddingService(settings=settings)
 
 
 class RetrievalService:
@@ -27,11 +36,13 @@ class RetrievalService:
     def __init__(
         self,
         settings: Optional[Settings] = None,
-        embedding_service: Optional[EmbeddingService] = None,
+        embedding_service: Optional[EmbeddingProvider] = None,
         vector_store: Optional[QdrantVectorStore] = None,
     ) -> None:
         self.settings = settings or get_settings()
-        self.embedding_service = embedding_service or EmbeddingService(settings=self.settings)
+        self.embedding_service: EmbeddingProvider = (
+            embedding_service or _default_embedding_provider(self.settings)
+        )
         self.vector_store = vector_store or QdrantVectorStore(settings=self.settings)
 
     def search_query(self, query_obj: RetrievalQuery) -> SearchResponse:

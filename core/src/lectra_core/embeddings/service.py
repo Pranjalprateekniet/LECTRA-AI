@@ -11,25 +11,23 @@ import torch.nn.functional as F
 
 from lectra_core.config import Settings, get_settings
 from lectra_core.db.models import VideoChunk
+from lectra_core.embeddings.base import (
+    DOCUMENT_PROMPT_TEMPLATE as DOCUMENT_PROMPT_TEMPLATE,
+)
+from lectra_core.embeddings.base import (
+    EXPECTED_EMBEDDING_DIM as EXPECTED_EMBEDDING_DIM,
+)
+from lectra_core.embeddings.base import (
+    QUERY_PROMPT_TEMPLATE as QUERY_PROMPT_TEMPLATE,
+)
+from lectra_core.embeddings.base import (
+    format_document_text,
+    format_query_text,
+)
 from lectra_core.embeddings.model import EmbeddingModelManager
 from lectra_core.logging import get_logger
 
 logger = get_logger("lectra.embeddings.service")
-
-DOCUMENT_PROMPT_TEMPLATE = "title: {title} | text: {text}"
-QUERY_PROMPT_TEMPLATE = "task: search result | query: {query}"
-EXPECTED_EMBEDDING_DIM = 768
-
-
-def format_document_text(title: Optional[str], text: str) -> str:
-    """Format document text with the official EmbeddingGemma 2 document prefix."""
-    clean_title = title.strip() if title and title.strip() else "none"
-    return DOCUMENT_PROMPT_TEMPLATE.format(title=clean_title, text=text.strip())
-
-
-def format_query_text(query: str) -> str:
-    """Format search query with the official EmbeddingGemma 2 query task prefix."""
-    return QUERY_PROMPT_TEMPLATE.format(query=query.strip())
 
 
 class EmbeddingService:

@@ -416,12 +416,26 @@ class IngestionWorker:
             logger.info("Video was deleted; skipping indexing", extra={"video_id": video_id})
             return
 
+        from lectra_core.vectorstore.playlist_metadata import sync_playlist_metadata
         from lectra_core.vectorstore.service import IndexingService
 
         service = IndexingService(settings=self.settings)
         res = service.index_video(session, video)
         if res.status == "FAILED":
             raise RuntimeError(f"Indexing failed for video '{video.youtube_id}': {res.error}")
+        if res.status == "COMPLETED":
+            try:
+                sync_playlist_metadata(
+                    session,
+                    video.playlist_id,
+                    vector_store=service.vector_store,
+                    settings=self.settings,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Failed to synchronize playlist metadata after video indexing",
+                    extra={"playlist_id": video.playlist_id, "error": str(exc)},
+                )
 
     def _process_index_playlist_job(self, session: Session, job: Job) -> None:
         payload = job.payload or {}
@@ -429,6 +443,7 @@ class IngestionWorker:
         if not playlist_id:
             raise ValueError("Job payload is missing 'playlist_id'.")
 
+        from lectra_core.vectorstore.playlist_metadata import sync_playlist_metadata
         from lectra_core.vectorstore.service import IndexingService
 
         service = IndexingService(settings=self.settings)
@@ -462,6 +477,19 @@ class IngestionWorker:
                 stage.status = "FAILED"
                 stage.error_detail = str(e)[:500]
                 session.commit()
+
+        try:
+            sync_playlist_metadata(
+                session,
+                playlist_id,
+                vector_store=service.vector_store,
+                settings=self.settings,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Failed to synchronize playlist metadata after playlist indexing",
+                extra={"playlist_id": playlist_id, "error": str(exc)},
+            )
 
         if failed_count > 0:
             raise RuntimeError(f"{failed_count} video(s) failed indexing")

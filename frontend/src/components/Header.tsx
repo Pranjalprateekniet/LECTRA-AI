@@ -21,7 +21,7 @@ export function Header({
   onRefresh,
   isAdmin = false,
 }: HeaderProps) {
-  const isHealthy = health?.status === "healthy";
+  const isHealthy = health?.status === "ok" || health?.status === "healthy";
   const device = health?.execution_device || "Unknown";
 
   return (

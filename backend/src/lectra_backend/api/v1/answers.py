@@ -1,7 +1,10 @@
 """FastAPI endpoints for grounded RAG answer generation."""
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from lectra_backend.dependencies import get_generation_service
+from lectra_backend.rate_limit import enforce_query_rate_limit
 from lectra_core.generation.exceptions import (
     ContextBudgetExceededError,
     GenerationError,
@@ -12,7 +15,6 @@ from lectra_core.generation.exceptions import (
     GroqTimeoutError,
 )
 from lectra_core.generation.schemas import AnswerResponse, GenerationRequest
-from lectra_core.generation.service import GenerationService
 from lectra_core.logging import get_logger
 
 logger = get_logger("lectra.backend.api.answers")
@@ -28,7 +30,8 @@ router = APIRouter(prefix="/answers", tags=["answers"])
 )
 def generate_answer(
     request: GenerationRequest,
-    service: GenerationService = Depends(get_generation_service),
+    service: Any = Depends(get_generation_service),
+    _: None = Depends(enforce_query_rate_limit),
 ) -> AnswerResponse:
     """Accept student question, retrieve context, and generate grounded answer with citations."""
     try:

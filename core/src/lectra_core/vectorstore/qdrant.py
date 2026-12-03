@@ -1,7 +1,8 @@
 """Qdrant client and collection management for Revision RAG."""
 
-from pathlib import Path
 import threading
+import uuid
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from qdrant_client import QdrantClient, models
@@ -12,6 +13,7 @@ from lectra_core.logging import get_logger
 logger = get_logger("lectra.vectorstore.qdrant")
 
 EXPECTED_VECTOR_SIZE = 768
+PLAYLISTS_COLLECTION_NAME = "revision_playlists"
 
 # In-process singleton cache for local Qdrant clients (prevents portalocker concurrency crashes)
 _LOCAL_CLIENTS: Dict[str, QdrantClient] = {}
@@ -63,15 +65,27 @@ class QdrantVectorStore:
     ) -> None:
         self.settings = settings or get_settings()
         self.collection_name = self.settings.qdrant_collection_name
+        self.playlists_collection_name = getattr(
+            self.settings, "qdrant_playlists_collection_name", PLAYLISTS_COLLECTION_NAME
+        )
 
         if client is not None:
             self.client = client
             self.is_local = False
         elif self.settings.app_mode == "USER":
-            # In USER mode, always use local persistent Qdrant
-            local_path = self.settings.qdrant_path
-            self.client = get_local_qdrant_client(local_path)
-            self.is_local = True
+            # In USER mode, use remote Qdrant when both QDRANT_URL and QDRANT_API_KEY
+            # are configured; otherwise preserve local persistent Qdrant behavior.
+            if self.settings.qdrant_url and self.settings.qdrant_api_key:
+                self.client = QdrantClient(
+                    url=self.settings.qdrant_url,
+                    api_key=self.settings.qdrant_api_key,
+                    timeout=30,
+                )
+                self.is_local = False
+            else:
+                local_path = self.settings.qdrant_path
+                self.client = get_local_qdrant_client(local_path)
+                self.is_local = True
         elif self.settings.qdrant_url:
             # DEVELOPER mode with cloud / remote Qdrant URL
             self.client = QdrantClient(
@@ -93,6 +107,12 @@ class QdrantVectorStore:
                 self.client.close()
             except Exception:
                 pass
+
+    def __enter__(self) -> "QdrantVectorStore":
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        self.close()
 
     def ensure_collection(self) -> None:
         """Verify that the target collection exists and is valid, creating it if absent.
@@ -216,3 +236,132 @@ class QdrantVectorStore:
                 )
             ),
         )
+
+    def ensure_playlists_collection(self) -> None:
+        """Verify that the vectorless playlists collection exists, creating it if absent."""
+        if not self.client.collection_exists(self.playlists_collection_name):
+            logger.info(
+                "Playlists collection absent; creating vectorless Qdrant collection",
+                extra={"collection": self.playlists_collection_name},
+            )
+            self.client.create_collection(
+                collection_name=self.playlists_collection_name,
+                vectors_config={},
+            )
+            self._create_playlists_payload_indexes()
+            return
+
+        info = self.client.get_collection(self.playlists_collection_name)
+        params = info.config.params.vectors
+        if (isinstance(params, dict) and len(params) > 0) or isinstance(
+            params, models.VectorParams
+        ):
+            raise IncompatibleCollectionError(
+                f"Collection '{self.playlists_collection_name}' must be vectorless, "
+                f"but has vector configuration: {params!r}."
+            )
+
+        logger.info(
+            "Validated existing vectorless playlists collection",
+            extra={"collection": self.playlists_collection_name, "points_count": info.points_count},
+        )
+        self._create_playlists_payload_indexes()
+
+    def _create_playlists_payload_indexes(self) -> None:
+        """Create KEYWORD payload index on youtube_id for the playlists collection."""
+        if self.is_local:
+            return
+
+        try:
+            self.client.create_payload_index(
+                collection_name=self.playlists_collection_name,
+                field_name="youtube_id",
+                field_schema=models.PayloadSchemaType.KEYWORD,
+            )
+        except Exception as exc:
+            logger.debug(f"Payload index creation for 'youtube_id': {exc}")
+
+    def upsert_playlist_metadata(self, metadata: Dict[str, Any]) -> None:
+        """Upsert a vectorless playlist metadata point using playlist UUID as deterministic ID."""
+        playlist_id = metadata.get("id")
+        if not playlist_id:
+            raise ValueError("Playlist metadata must include a non-empty 'id' field.")
+
+        self.ensure_playlists_collection()
+        point = models.PointStruct(
+            id=str(playlist_id),
+            vector={},
+            payload=dict(metadata),
+        )
+        self.client.upsert(
+            collection_name=self.playlists_collection_name,
+            points=[point],
+            wait=True,
+        )
+
+    def list_playlists(self) -> List[Dict[str, Any]]:
+        """List all playlist metadata records stored in Qdrant."""
+        if not self.client.collection_exists(self.playlists_collection_name):
+            return []
+
+        playlists: List[Dict[str, Any]] = []
+        offset: Any = None
+        while True:
+            points, next_offset = self.client.scroll(
+                collection_name=self.playlists_collection_name,
+                limit=100,
+                offset=offset,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for point in points:
+                if point.payload is not None:
+                    playlists.append(dict(point.payload))
+            if next_offset is None:
+                break
+            offset = next_offset
+
+        playlists.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+        return playlists
+
+    def get_playlist(self, playlist_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a single playlist metadata record by UUID or youtube_id."""
+        if not playlist_id or not self.client.collection_exists(self.playlists_collection_name):
+            return None
+
+        if _is_valid_uuid(playlist_id):
+            points = self.client.retrieve(
+                collection_name=self.playlists_collection_name,
+                ids=[playlist_id],
+                with_payload=True,
+                with_vectors=False,
+            )
+            if points and points[0].payload is not None:
+                return dict(points[0].payload)
+
+        points, _ = self.client.scroll(
+            collection_name=self.playlists_collection_name,
+            scroll_filter=models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="youtube_id",
+                        match=models.MatchValue(value=playlist_id),
+                    )
+                ]
+            ),
+            limit=1,
+            with_payload=True,
+            with_vectors=False,
+        )
+        if points and points[0].payload is not None:
+            return dict(points[0].payload)
+        return None
+
+
+def _is_valid_uuid(value: str) -> bool:
+    """Return True if value is a valid UUID string."""
+    try:
+        uuid.UUID(str(value))
+        return True
+    except (ValueError, AttributeError, TypeError):
+        return False

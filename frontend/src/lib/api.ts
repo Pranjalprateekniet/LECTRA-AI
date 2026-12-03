@@ -14,7 +14,10 @@ import {
   VideoResponse,
 } from "@/types/api";
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
+const BASE_URL =
+  configuredApiUrl ||
+  (process.env.NODE_ENV === "production" ? "" : "http://127.0.0.1:8000");
 
 class ApiError extends Error {
   status: number;
