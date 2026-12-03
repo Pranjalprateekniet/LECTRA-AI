@@ -1,0 +1,79 @@
+name: Deploy LECTRA-AI Backend
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "backend/**"
+      - "core/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/deploy-backend.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lectra-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to AWS EC2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Configure SSH
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/lectra_key
+          chmod 600 ~/.ssh/lectra_key
+
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Deploy backend on EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          ssh -i ~/.ssh/lectra_key \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$EC2_USER@$EC2_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+
+          cd /home/ubuntu/LECTRA-AI
+
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo "ERROR: EC2 repository has uncommitted changes."
+            exit 1
+          fi
+
+          git fetch origin master
+          git merge --ff-only origin/master
+
+          sudo -n systemctl restart lectra-backend
+
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:8000/api/v1/health >/dev/null; then
+              echo "Backend health check passed."
+              sudo -n systemctl is-active --quiet lectra-backend
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "ERROR: Backend health check failed."
+          sudo -n journalctl -u lectra-backend -n 60 --no-pager
+          exit 1
+          REMOTE
